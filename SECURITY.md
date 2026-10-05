@@ -11,9 +11,9 @@ reports are read and fixes go out on `main`. Only the latest commit is supported
 ## What is in scope
 
 - **The udev rule** (`70-ninjutso.rules`) gives the logged-in seat user read/write
-  access to hidraw and USB nodes with vendor ID `093a`. That ID belongs to Pixart,
-  not Ninjutso alone, so other Pixart-based devices are covered too. Anything that
-  lets the rule grant more than that is a bug.
+  access to hidraw and USB nodes of the Ninjutso product IDs listed in it. Vendor
+  ID `093a` is Pixart's and shared with other brands, so the rule matches product
+  IDs too. Anything that lets it grant access to another device is a bug.
 - **The firmware check** makes one HTTPS GET to `api.ninjaforce.co`. Its
   `Authorization` header is a public constant, not a secret. `--offline` skips it.
 - **Parsing device replies.** Malformed or hostile reports from a device should
