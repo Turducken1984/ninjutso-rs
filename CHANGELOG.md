@@ -75,6 +75,11 @@ survive the things that happen over days.
 
 ### Changed
 
+- **`install-desktop` copies the programs to `~/.local/bin`** instead of
+  pointing the launcher and login entry at `target/release`, where a `cargo
+  clean` broke them. Re-running it moves an existing setup over and keeps the
+  polling interval. It also rejects unknown options, and `--uninstall` removes
+  the programs too.
 - **Move the tray to zbus 6**, which replaces the unmaintained zvariant,
   zvariant_derive and zbus_names crates. zbus dropped its blocking API, so the
   tray now drives the async one with `zbus::block_on`. What it serves on the

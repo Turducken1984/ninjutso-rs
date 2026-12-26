@@ -9,6 +9,7 @@ Verified on a Ninjutso Ten on Fedora 44 / KDE Plasma / Wayland; Sora V2/V3 paths
     cargo build --release                         # all three binaries
     cargo build --release --no-default-features   # CLI only, no system deps
     cargo test
+    ./install-desktop                            # after a release build: updates the copies in ~/.local/bin
 GUI needs `gtk4-devel` (4.10+) and `libadwaita-devel`; the tray is pure Rust over D-Bus.
 
 ## Workflow

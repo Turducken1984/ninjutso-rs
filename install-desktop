@@ -1,45 +1,79 @@
 #!/usr/bin/env bash
-# Add (or remove) the Ninjutso GUI from your application grid. No root needed.
-# Expects `cargo build --release` to have run first.
+# Install the built programs, launcher and icon for this user. No root needed.
+# The programs are copied, so the checkout can be cleaned, rebuilt or moved
+# without breaking the installed copy. Run it again after rebuilding.
 set -euo pipefail
+usage='Usage: install-desktop [--autostart [minutes] | --no-autostart | --uninstall]'
 here="$(cd "$(dirname "$0")" && pwd)"
-id="co.ninjutso.Configurator"
-bin="$here/target/release"
+id=co.ninjutso.Configurator
+bin="${NINJUTSO_BIN_DIR:-$HOME/.local/bin}"
+build="${NINJUTSO_BUILD_DIR:-$here/target/release}"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
-
-if [ "${1:-}" = "--uninstall" ]; then
-  rm -fv "$apps/$id.desktop" "$icons/$id.svg" "$autostart/$id.Tray.desktop"
-elif [ "${1:-}" = "--autostart" ]; then
-  [ -x "$bin/ninjutso-tray" ] || { echo "build first: cargo build --release" >&2; exit 1; }
-  mkdir -p "$autostart"
-  cat > "$autostart/$id.Tray.desktop" <<TRAY
-[Desktop Entry]
-Type=Application
-Name=Ninjutso Battery Tray
-Comment=Shows Ninjutso mouse battery level in the system tray
-Exec=$bin/ninjutso-tray --poll ${2:-10}
-Icon=$id
-Terminal=false
-X-GNOME-Autostart-enabled=true
-TRAY
-  chmod 644 "$autostart/$id.Tray.desktop"
-  echo "autostart enabled: $autostart/$id.Tray.desktop (poll every ${2:-10} min)"
+mode="${1:-install}"
+poll=10
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+valid_poll() { [[ "$1" =~ ^[1-9][0-9]{0,5}$ ]] && (( $1 <= 1440 )); }
+case "$mode" in
+  -h|--help) printf '%s\n' "$usage"; exit 0 ;;
+  install) (( $# == 0 )) || fail "$usage" ;;
+  --autostart)
+    (( $# <= 2 )) || fail 'Too many arguments'
+    poll="${2-10}"
+    valid_poll "$poll" || fail 'Poll minutes must be an integer from 1 to 1440'
+    ;;
+  --no-autostart|--uninstall) (( $# == 1 )) || fail 'Too many arguments' ;;
+  *) fail "Unknown option: $mode" ;;
+esac
+for path in "$bin" "$build" "$apps" "$icons" "$autostart"; do
+  [[ "$path" == /* && "$path" != *$'\n'* && "$path" != *$'\r'* ]] || fail 'Installation paths must be absolute and contain no newlines'
+done
+[[ "$bin" != *%* ]] || fail 'NINJUTSO_BIN_DIR cannot contain %: GLib desktop launchers cannot resolve that executable path'
+if [[ "$mode" == --uninstall ]]; then
+  rm -f -- "$bin/ninjutso-cli" "$bin/ninjutso-gui" "$bin/ninjutso-tray" \
+    "$apps/$id.desktop" "$icons/$id.svg" "$autostart/$id.Tray.desktop"
   exit 0
-elif [ "${1:-}" = "--no-autostart" ]; then
-  rm -fv "$autostart/$id.Tray.desktop"; exit 0
-else
-  [ -x "$bin/ninjutso-gui" ] || { echo "build first: cargo build --release" >&2; exit 1; }
-  mkdir -p "$apps" "$icons"
-  install -m644 "$here/$id.svg" "$icons/$id.svg"
-  cat > "$apps/$id.desktop" <<DESKTOP
+fi
+if [[ "$mode" == --no-autostart ]]; then
+  rm -f -- "$autostart/$id.Tray.desktop"
+  exit 0
+fi
+for name in ninjutso-cli ninjutso-gui ninjutso-tray; do
+  [[ -f "$build/$name" && -x "$build/$name" ]] || fail "Missing $build/$name; build first: cargo build --release --locked"
+done
+enable=false
+if [[ "$mode" == --autostart ]]; then
+  enable=true
+elif [[ -f "$autostart/$id.Tray.desktop" ]]; then
+  enable=true
+  previous="$(sed -n 's/^Exec=.* --poll \([0-9][0-9]*\)$/\1/p' "$autostart/$id.Tray.desktop")"
+  if valid_poll "$previous"; then poll="$previous"; fi
+fi
+
+# Exec argument escaping is applied before desktop-entry string escaping.
+desktop_exec() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//\$/\\\$}"
+  value="${value//\`/\\\`}"
+  value="${value//\\/\\\\}"
+  value="${value//$'\t'/\\t}"
+  printf '"%s"' "$value"
+}
+mkdir -p -- "$bin" "$apps" "$icons"
+for name in ninjutso-cli ninjutso-gui ninjutso-tray; do
+  install -m755 -- "$build/$name" "$bin/$name"
+done
+install -m644 -- "$here/$id.svg" "$icons/$id.svg"
+cat > "$apps/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Ninjutso
 GenericName=Mouse Configuration
 Comment=Configure DPI, report rate and lighting on Ninjutso mice
-Exec=$bin/ninjutso-gui
+Exec=$(desktop_exec "$bin/ninjutso-gui")
 Icon=$id
 Terminal=false
 Categories=Settings;HardwareSettings;GTK;
@@ -47,12 +81,20 @@ Keywords=mouse;dpi;polling;gaming;ninjutso;sensor;
 StartupNotify=true
 StartupWMClass=$id
 DESKTOP
-  chmod 644 "$apps/$id.desktop"
-  echo "installed: $apps/$id.desktop"
-  echo "installed: $icons/$id.svg"
+chmod 644 "$apps/$id.desktop"
+if "$enable"; then
+  mkdir -p -- "$autostart"
+  cat > "$autostart/$id.Tray.desktop" <<TRAY
+[Desktop Entry]
+Type=Application
+Name=Ninjutso Battery Tray
+Comment=Shows Ninjutso mouse battery level in the system tray
+Exec=$(desktop_exec "$bin/ninjutso-tray") --poll $poll
+Icon=$id
+Terminal=false
+X-GNOME-Autostart-enabled=true
+TRAY
+  chmod 644 "$autostart/$id.Tray.desktop"
 fi
-
-command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
-command -v gtk-update-icon-cache >/dev/null && \
-  gtk-update-icon-cache -qtf "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" 2>/dev/null || true
-echo "done."
+printf 'Installed Ninjutso in %s\n' "$bin"
+printf 'A tray that is already running stays on the old version until you quit it or log out.\n'

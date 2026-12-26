@@ -74,9 +74,18 @@ immediately afterwards can read the node before the ACL lands and report a
 false denial.
 
 ```sh
-./install-desktop              # add the GUI to your application launcher
-./install-desktop --autostart  # start the battery tray at login
+cargo build --release --locked
+./install-desktop                 # programs, icon and application launcher
+./install-desktop --autostart     # also start the battery tray at login
+./install-desktop --autostart 15  # ...reading the battery every 15 minutes
+./install-desktop --no-autostart  # stop starting the tray at login
+./install-desktop --uninstall     # remove everything it installed
 ```
+
+The programs are copied to `~/.local/bin`, so the checkout can be cleaned or
+moved afterwards. To update, rebuild and run it again; an existing login entry
+keeps its polling interval. A tray that is already running stays on the old
+version until you quit it or log out.
 
 ## Use
 

@@ -50,6 +50,10 @@ name = "ninjutso-tray"
 path = "src/bin/tray.rs"
 required-features = ["tray"]
 
+[[test]]
+name = "install"
+required-features = ["gui", "tray"]
+
 [profile.release]
 lto = true
 strip = true
