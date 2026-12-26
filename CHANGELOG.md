@@ -75,6 +75,11 @@ survive the things that happen over days.
 
 ### Changed
 
+- **Update locked crates**, replacing five yanked releases and picking up
+  security fixes in rustls, rustls-webpki, webpki-roots, serde_json, url and
+  rustix.
+- **Require Rust 1.89.** The manifest said 1.77, but the locked dependencies
+  already needed 1.88.
 - The GUI now needs GTK 4.10 (for `GtkColorDialogButton`) and libadwaita 1.6
   (for `AdwSpinner`). Fedora 44 ships 4.22 and 1.9.
 - dbusmenu methods honour their arguments: `get_layout` respects `parent_id`

@@ -2,7 +2,7 @@
 name = "ninjutso"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Configure Ninjutso mice on Linux"
 repository = "https://github.com/Turducken1984/ninjutso-rs"

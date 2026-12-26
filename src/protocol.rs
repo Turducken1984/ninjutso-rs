@@ -142,7 +142,7 @@ pub fn encode_dpi(dpi: u32, direct: bool) -> Result<[u8; 3], Error> {
     } else {
         (50, DPI_MIN, DPI_MAX)
     };
-    if !(low..=high).contains(&dpi) || dpi % step != 0 {
+    if !(low..=high).contains(&dpi) || !dpi.is_multiple_of(step) {
         return Err(Error::Protocol(if direct {
             format!("DPI must be {low}-{high}")
         } else {
