@@ -15,7 +15,7 @@ keywords = ["mouse", "hid", "hidraw", "ninjutso", "dpi"]
 # `gui` needs gtk4-devel + libadwaita-devel; `tray` is pure Rust over D-Bus.
 default = ["gui", "tray"]
 gui = ["dep:gtk4", "dep:libadwaita", "dep:async-channel"]
-tray = ["dep:zbus"]
+tray = ["dep:zbus", "dep:futures-core"]
 
 [dependencies]
 libc = "0.2"
@@ -28,7 +28,9 @@ serde_json = "1"
 gtk4 = { version = "0.9", features = ["v4_10"], optional = true }
 libadwaita = { version = "0.7", features = ["v1_6"], optional = true }
 async-channel = { version = "2", optional = true }
-zbus = { version = "5", optional = true }
+zbus = { version = "6", optional = true }
+# Only for the `Stream` trait that zbus's signal streams implement; zbus needs it anyway.
+futures-core = { version = "0.3", optional = true }
 
 [lib]
 name = "ninjutso"

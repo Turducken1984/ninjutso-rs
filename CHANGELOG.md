@@ -75,6 +75,10 @@ survive the things that happen over days.
 
 ### Changed
 
+- **Move the tray to zbus 6**, which replaces the unmaintained zvariant,
+  zvariant_derive and zbus_names crates. zbus dropped its blocking API, so the
+  tray now drives the async one with `zbus::block_on`. What it serves on the
+  bus is unchanged.
 - **Update locked crates**, replacing five yanked releases and picking up
   security fixes in rustls, rustls-webpki, webpki-roots, serde_json, url and
   rustix.

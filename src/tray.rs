@@ -9,14 +9,19 @@
 //! only way a tray survives a plasmashell crash.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
+use std::pin::Pin;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use zbus::blocking::{connection, Connection};
-use zbus::interface;
-use zbus::zvariant::{ObjectPath, OwnedValue, Structure, Value};
+use futures_core::Stream;
+use zbus::fdo::DBusProxy;
+use zbus::{
+    block_on, connection, interface, Connection, MatchRule, MessageStream, ObjectPath,
+    OwnedVariant, Structure, Variant,
+};
 
 pub const SNI_IFACE: &str = "org.kde.StatusNotifierItem";
 pub const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -28,6 +33,11 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 /// drives this from one thread: a notification daemon that accepts a call and
 /// never answers would otherwise wedge polling and menu handling with it.
 const METHOD_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The next item of a signal stream, or `None` once the connection is gone.
+async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
+    poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
+}
 
 /// An ARGB32 icon: width, height, pixels in network byte order.
 pub type Pixmap = (i32, i32, Vec<u8>);
@@ -73,13 +83,13 @@ struct IconState {
     tooltip: String,
 }
 
-fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
     // Every value we build here is a str or a bool, neither of which can fail
-    // to convert -- OwnedValue only rejects values holding a file descriptor.
-    OwnedValue::try_from(value.into()).expect("no fds in menu properties")
+    // to convert -- OwnedVariant only rejects values holding a file descriptor.
+    OwnedVariant::try_from(value.into()).expect("no fds in menu properties")
 }
 
-fn item_props(label: Option<&str>) -> HashMap<String, OwnedValue> {
+fn item_props(label: Option<&str>) -> HashMap<String, OwnedVariant> {
     let mut props = HashMap::new();
     match label {
         None => {
@@ -98,9 +108,9 @@ fn item_props(label: Option<&str>) -> HashMap<String, OwnedValue> {
 /// Keep only the properties the caller asked for; an empty list means all of
 /// them, which is what the dbusmenu spec says and what Plasma relies on.
 fn selected(
-    mut props: HashMap<String, OwnedValue>,
+    mut props: HashMap<String, OwnedVariant>,
     wanted: &[String],
-) -> HashMap<String, OwnedValue> {
+) -> HashMap<String, OwnedVariant> {
     if !wanted.is_empty() {
         props.retain(|name, _| wanted.contains(name));
     }
@@ -109,16 +119,16 @@ fn selected(
 
 /// The root node's own properties. It is a menu, not an item, so it carries
 /// only the hint that it has children.
-fn root_props() -> HashMap<String, OwnedValue> {
+fn root_props() -> HashMap<String, OwnedVariant> {
     let mut props = HashMap::new();
     props.insert("children-display".to_string(), owned("submenu"));
     props
 }
 
 /// A dbusmenu node: id, properties, children.
-type MenuNode = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type MenuNode = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-fn node(id: i32, props: HashMap<String, OwnedValue>, children: Vec<OwnedValue>) -> MenuNode {
+fn node(id: i32, props: HashMap<String, OwnedVariant>, children: Vec<OwnedVariant>) -> MenuNode {
     (id, props, children)
 }
 
@@ -208,7 +218,7 @@ struct DbusMenu {
 }
 
 impl DbusMenu {
-    fn children(&self, property_names: &[String]) -> Vec<OwnedValue> {
+    fn children(&self, property_names: &[String]) -> Vec<OwnedVariant> {
         self.items
             .iter()
             .map(|entry| {
@@ -253,7 +263,7 @@ impl DbusMenu {
         &self,
         ids: Vec<i32>,
         property_names: Vec<String>,
-    ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
+    ) -> Vec<(i32, HashMap<String, OwnedVariant>)> {
         let wanted = |id: i32| ids.is_empty() || ids.contains(&id);
         let mut out = Vec::with_capacity(self.items.len() + 1);
         if wanted(0) {
@@ -273,7 +283,7 @@ impl DbusMenu {
         out
     }
 
-    fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedValue> {
+    fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<OwnedVariant> {
         let props = if id == 0 {
             root_props()
         } else {
@@ -291,7 +301,7 @@ impl DbusMenu {
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no property {name}")))
     }
 
-    fn event(&self, id: i32, event_id: String, _data: Value<'_>, _timestamp: u32) {
+    fn event(&self, id: i32, event_id: String, _data: Variant<'_>, _timestamp: u32) {
         if event_id != "clicked" {
             return;
         }
@@ -341,35 +351,35 @@ impl DbusMenu {
 /// refinement on the timer, never the only thing driving it.
 pub fn wake_on_resume(actions: Sender<Action>) {
     thread::spawn(move || {
-        let Ok(system) = Connection::system() else {
-            return;
-        };
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface("org.freedesktop.login1.Manager")
-            .and_then(|builder| builder.member("PrepareForSleep"));
-        let Ok(rule) = rule else { return };
-        let Ok(signals) =
-            zbus::blocking::MessageIterator::for_match_rule(rule.build(), &system, None)
-        else {
-            return;
-        };
-        for message in signals.flatten() {
-            // True is "about to suspend", false is "just resumed".
-            if message.body().deserialize::<bool>() == Ok(false)
-                && actions.send(Action::Refresh).is_err()
-            {
-                return; // the tray has quit
-            }
-        }
+        // An error is no logind or no system bus; see above.
+        let _ = block_on(send_refresh_on_resume(&actions));
     });
+}
+
+async fn send_refresh_on_resume(actions: &Sender<Action>) -> zbus::Result<()> {
+    let system = Connection::system().await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.login1.Manager")
+        .member("PrepareForSleep")
+        .build()?;
+    let mut signals = MessageStream::for_match_rule(rule, &system, None).await?;
+    while let Some(message) = next(&mut signals).await {
+        let Ok(message) = message else { continue };
+        // True is "about to suspend", false is "just resumed".
+        if message.body().deserialize::<bool>() == Ok(false)
+            && actions.send(Action::Refresh).is_err()
+        {
+            break; // the tray has quit
+        }
+    }
+    Ok(())
 }
 
 /// Tell the watcher we exist. Cheap and idempotent, so re-sending it costs
 /// nothing and is the whole of the recovery mechanism.
-fn register_item(conn: &Connection) -> zbus::Result<()> {
+async fn register_item(conn: &Connection) -> zbus::Result<()> {
     let unique = conn
-        .inner()
         .unique_name()
         .map(|name| name.to_string())
         .unwrap_or_default();
@@ -379,11 +389,40 @@ fn register_item(conn: &Connection) -> zbus::Result<()> {
         Some(WATCHER),
         "RegisterStatusNotifierItem",
         &(unique,),
-    )?;
+    )
+    .await?;
+    Ok(())
+}
+
+/// Re-register each time the StatusNotifierWatcher name gains an owner.
+async fn reregister_with_new_hosts(conn: &Connection) -> zbus::Result<()> {
+    let dbus = DBusProxy::new(conn).await?;
+    let mut changes = dbus
+        .receive_name_owner_changed_with_args(&[(0, WATCHER)])
+        .await?;
+    while let Some(change) = next(&mut changes).await {
+        let Ok(args) = change.args() else { continue };
+        // An empty new owner is the watcher going away; wait for the one that
+        // brings it back.
+        if args.new_owner().is_none() {
+            continue;
+        }
+        // The new host has no icon for us yet; this hands it one.
+        if register_item(conn).await.is_ok() {
+            let _ = conn
+                .emit_signal(None::<&str>, ITEM_PATH, SNI_IFACE, "NewIcon", &())
+                .await;
+        }
+    }
     Ok(())
 }
 
 /// A registered tray item. Dropping it unregisters by closing the connection.
+///
+/// zbus is async and this program is not, so each call here is one
+/// [`block_on`]. Between calls a zbus helper thread runs the connection, which
+/// is what answers the host while the caller sleeps between polls. The served
+/// methods run there too, so none of them may call `block_on` itself.
 pub struct Tray {
     conn: Connection,
     state: Arc<Mutex<IconState>>,
@@ -416,16 +455,16 @@ impl Tray {
             actions,
         };
 
-        let conn = connection::Builder::session()?
+        let builder = connection::Builder::session()
             .method_timeout(METHOD_TIMEOUT)
             // DoNotQueue without ReplaceExisting: a second instance is told the
             // name is taken instead of stealing it from the running one.
             .replace_existing_names(false)
             .allow_name_replacements(false)
-            .name(format!("{app_id}.Tray"))?
-            .serve_at(ITEM_PATH, item)?
-            .serve_at(MENU_PATH, menu)?
-            .build()?;
+            .name(format!("{app_id}.Tray"))
+            .serve_at(ITEM_PATH, item)
+            .serve_at(MENU_PATH, menu);
+        let conn = block_on(builder.build())?;
 
         let tray = Self { conn, state };
         // Not fatal: at login we often win the race against the panel.
@@ -435,7 +474,7 @@ impl Tray {
     }
 
     fn register_item(&self) -> zbus::Result<()> {
-        register_item(&self.conn)
+        block_on(register_item(&self.conn))
     }
 
     /// Re-register whenever the StatusNotifierWatcher name gains an owner.
@@ -446,32 +485,17 @@ impl Tray {
     fn watch_for_host(&self) {
         let conn = self.conn.clone();
         thread::spawn(move || {
-            let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(&conn) else {
-                return;
-            };
-            let Ok(changes) = dbus.receive_name_owner_changed_with_args(&[(0, WATCHER)]) else {
-                return;
-            };
-            for change in changes {
-                let Ok(args) = change.args() else { continue };
-                // An empty new owner is the watcher going away; wait for the
-                // one that brings it back.
-                if args.new_owner().is_none() {
-                    continue;
-                }
-                // The new host has no icon for us yet; this hands it one.
-                if register_item(&conn).is_ok() {
-                    let _ = conn.emit_signal(None::<&str>, ITEM_PATH, SNI_IFACE, "NewIcon", &());
-                }
-            }
+            let _ = block_on(reregister_with_new_hosts(&conn));
         });
     }
 
     /// Signalling failure is how a session bus that has gone away presents;
     /// the caller counts these rather than living on invisibly.
     fn emit(&self, signal: &str) -> zbus::Result<()> {
-        self.conn
-            .emit_signal(None::<&str>, ITEM_PATH, SNI_IFACE, signal, &())
+        block_on(
+            self.conn
+                .emit_signal(None::<&str>, ITEM_PATH, SNI_IFACE, signal, &()),
+        )
     }
 
     pub fn set_tooltip(&self, text: &str) -> zbus::Result<()> {
@@ -493,13 +517,13 @@ impl Tray {
 
     /// Withdraw a notification that no longer describes the situation.
     pub fn close_notification(&self, id: u32) -> zbus::Result<()> {
-        self.conn.call_method(
+        block_on(self.conn.call_method(
             Some("org.freedesktop.Notifications"),
             "/org/freedesktop/Notifications",
             Some("org.freedesktop.Notifications"),
             "CloseNotification",
             &(id,),
-        )?;
+        ))?;
         Ok(())
     }
 

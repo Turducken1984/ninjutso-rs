@@ -10,7 +10,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use zbus::zvariant::Value;
+use zbus::{block_on, Variant};
 
 use ninjutso::device::Device;
 use ninjutso::icons::battery_pixmap;
@@ -250,14 +250,14 @@ impl BatteryTray {
     fn notify(&mut self, percent: u8, threshold: u8) {
         let urgency: u8 = if threshold <= 10 { 2 } else { 1 }; // 2 = critical
         let hints = [
-            ("urgency", Value::from(urgency)),
-            ("category", Value::from("device.battery.low")),
+            ("urgency", Variant::from(urgency)),
+            ("category", Variant::from("device.battery.low")),
         ]
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
         let body = format!("Your {} is at {percent}%. Plug it in to keep using it.", self.name);
 
-        let reply = self.tray.connection().call_method(
+        let reply = block_on(self.tray.connection().call_method(
             Some(NOTIFY_IFACE),
             "/org/freedesktop/Notifications",
             Some(NOTIFY_IFACE),
@@ -272,7 +272,7 @@ impl BatteryTray {
                 hints,
                 0i32,
             ),
-        );
+        ));
         // No notification daemon; the icon still shows the level.
         if let Ok(reply) = reply {
             if let Ok(id) = reply.body().deserialize::<u32>() {
