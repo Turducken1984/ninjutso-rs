@@ -24,12 +24,15 @@ struct Reply {
 ///
 /// The endpoint wants the pid in decimal; hex spellings return 404.
 pub fn latest_for(product_id: u16, timeout: Duration) -> Option<String> {
-    let reply: Reply = ureq::get(&format!("{API}?pid={}", product_id))
-        .set("Authorization", AUTH)
-        .timeout(timeout)
+    let reply: Reply = ureq::get(format!("{API}?pid={product_id}"))
+        .config()
+        .timeout_global(Some(timeout))
+        .build()
+        .header("Authorization", AUTH)
         .call()
         .ok()?
-        .into_json()
+        .body_mut()
+        .read_json()
         .ok()?;
     if !reply.success {
         return None;

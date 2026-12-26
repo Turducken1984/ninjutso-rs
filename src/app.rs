@@ -739,7 +739,7 @@ pub fn main() -> gtk::glib::ExitCode {
                 eprintln!("error: {message}");
             }
             println!("{USAGE}");
-            return gtk::glib::ExitCode::from(i32::from(!message.is_empty()));
+            return gtk::glib::ExitCode::new(u8::from(!message.is_empty()));
         }
     };
 

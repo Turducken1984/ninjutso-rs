@@ -2,7 +2,7 @@
 name = "ninjutso"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.92"
 license = "GPL-3.0-or-later"
 description = "Configure Ninjutso mice on Linux"
 repository = "https://github.com/Turducken1984/ninjutso-rs"
@@ -21,12 +21,12 @@ tray = ["dep:zbus", "dep:futures-core"]
 libc = "0.2"
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-gtk4 = { version = "0.9", features = ["v4_10"], optional = true }
-libadwaita = { version = "0.7", features = ["v1_6"], optional = true }
+gtk4 = { version = "0.11", features = ["v4_10"], optional = true }
+libadwaita = { version = "0.9", features = ["v1_6"], optional = true }
 async-channel = { version = "2", optional = true }
 zbus = { version = "6", optional = true }
 # Only for the `Stream` trait that zbus's signal streams implement; zbus needs it anyway.

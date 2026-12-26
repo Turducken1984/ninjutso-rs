@@ -42,7 +42,8 @@ cargo build --release                              # all three binaries
 cargo build --release --no-default-features        # CLI only, no system deps
 ```
 
-The CLI needs nothing but a Rust toolchain. The GUI needs `gtk4-devel` 4.10 or
+The CLI needs only a Rust toolchain (1.92 or newer) and a C compiler, for the
+TLS library behind the firmware check. The GUI needs `gtk4-devel` 4.10 or
 newer and `libadwaita-devel` (`gtk4` + `libadwaita` feature `gui`) — 4.10 for
 the colour picker's `GtkColorDialogButton`; the tray is pure Rust over D-Bus
 (feature `tray`). Both are on by default.
